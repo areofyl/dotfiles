@@ -1,0 +1,6 @@
+
+/* Thin page outlines for Zathura (both single and two-page layouts). */
+#zathura drawingarea {
+  outline: 1px solid #000000;
+  outline-offset: -1px;
+}

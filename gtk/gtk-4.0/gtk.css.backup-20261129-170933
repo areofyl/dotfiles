@@ -1,0 +1,9 @@
+
+/* Zathura 2026.07.18: page widgets are direct children of the document grid.
+ * Draw inside the page so zero spacing and viewport clipping cannot hide the outline.
+ * Applies to both single and two-page layouts.
+ */
+#zathura scrolledwindow grid > widget {
+  outline: 2px solid #000000;
+  outline-offset: -2px;
+}
