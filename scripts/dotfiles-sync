@@ -1,5 +1,5 @@
 #!/bin/sh
-# Save one daily checkpoint, then upload all local commits, even on clean runs.
+# Commit and upload dotfiles only when there are changes.
 set -eu
 
 repo_dir=$(CDPATH= cd -- "$(dirname -- "$(readlink -f -- "$0")")/.." && pwd)
@@ -9,14 +9,12 @@ exec 9>"$state_dir/sync.lock"
 flock -n 9 || exit 0
 
 cd -- "$repo_dir"
-today=$(date +%F)
-last_commit_day=$(git log -1 --format=%cs 2>/dev/null || true)
 git add -A
-if ! git diff --cached --quiet || [ "$last_commit_day" != "$today" ]; then
-    git commit --allow-empty -m "sync $today"
-else
-    printf 'Checkpoint already saved for %s; checking remote backup.\n' "$today"
+if git diff --cached --quiet; then
+    printf '%s\n' 'No dotfiles changes; skipping sync.'
+    exit 0
 fi
+git commit -m "sync $(date +%F)"
 
 # Never prompt in the timer. Keep errors visible in the service journal.
 GIT_TERMINAL_PROMPT=0 git push origin HEAD:main
