@@ -1,5 +1,5 @@
 /* Minimal custom lock screen for DWL / wlroots compositors.
- * C rewrite of lockscreen.py — GTK4 + gtk4-layer-shell + PAM.
+ * GTK4 + ext-session-lock-v1 + PAM.
  *
  * Build:
  *   cc -O2 -o lockscreen lockscreen.c \
@@ -9,11 +9,13 @@
  * Reads palette from ~/.config/theme/palette.sh
  */
 
-#include <gtk4-layer-shell.h>
+#include <gtk4-session-lock.h>
 #include <gtk/gtk.h>
 #include <security/pam_appl.h>
 
 #include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <math.h>
 #include <pwd.h>
 #include <signal.h>
@@ -77,9 +79,17 @@ static const Quote quotes[] = {
 /* ── Global state ───────────────────────────────────────────── */
 
 static GtkApplication *app;
-static char lock_file[256];
+static GtkSessionLockInstance *session_lock;
+static GPtrArray *pending_commands;
+static GPtrArray *pending_monitors;
+static GHashTable *prepared_windows;
+static int ready_fd = -1;
+static int exit_status;
+static gboolean auth_pending;
+static gboolean unlocking;
+static gboolean started;
 static char wallpaper[256];
-static char blurred_path[] = "/tmp/lockscreen_blurred.png";
+static char blurred_path[512];
 
 /* per-monitor widgets */
 static int n_windows;
@@ -91,6 +101,7 @@ static GtkLabel     *minute_labels[MAX_MONITORS];
 static GtkEntry     *pw_entries[MAX_MONITORS];
 static GtkLabel     *error_labels[MAX_MONITORS];
 static GtkWidget    *pw_frames[MAX_MONITORS];
+static GtkPicture   *backgrounds[MAX_MONITORS];
 
 static gboolean is_typing;
 static gboolean syncing;
@@ -101,14 +112,22 @@ static guint    dpms_timeout_id;
 static char     saved_brightness[32];
 static const Quote *chosen_quote;
 
-/* ── Lock file path ─────────────────────────────────────────── */
+/* Only acknowledge readiness after the compositor confirms the lock. */
+static void notify_parent(int status) {
+    if (ready_fd < 0) return;
+    char result = status == 0 ? '1' : '0';
+    (void)!write(ready_fd, &result, 1);
+    close(ready_fd);
+    ready_fd = -1;
+}
 
-static void build_lock_path(void) {
-    const char *xdg = getenv("XDG_RUNTIME_DIR");
-    if (xdg)
-        snprintf(lock_file, sizeof(lock_file), "%s/dwl-locked", xdg);
-    else
-        snprintf(lock_file, sizeof(lock_file), "/run/user/%d/dwl-locked", getuid());
+static void finish_commands(int status) {
+    for (guint i = 0; i < pending_commands->len; i++) {
+        GApplicationCommandLine *cmd = g_ptr_array_index(pending_commands, i);
+        g_application_command_line_set_exit_status(cmd, status);
+        g_application_command_line_done(cmd);
+    }
+    g_ptr_array_set_size(pending_commands, 0);
 }
 
 /* ── Palette loader ─────────────────────────────────────────── */
@@ -190,13 +209,11 @@ static void box_blur(GdkPixbuf *pb, int radius) {
 }
 
 static const char *create_blurred_wallpaper(void) {
-    snprintf(wallpaper, sizeof(wallpaper), "%s/Pictures/wallpapers/clouds.jpg", getenv("HOME"));
-
     if (access(wallpaper, R_OK) != 0) return NULL;
 
     struct stat ws, bs;
     if (stat(wallpaper, &ws) != 0) return NULL;
-    if (stat(blurred_path, &bs) == 0 && bs.st_mtime > ws.st_mtime)
+    if (stat(blurred_path, &bs) == 0 && bs.st_mtime >= ws.st_mtime)
         return blurred_path;
 
     GError *err = NULL;
@@ -222,10 +239,20 @@ static const char *create_blurred_wallpaper(void) {
             p[2] = p[2] * 35 / 100;
         }
 
-    gdk_pixbuf_save(pb, blurred_path, "png", &err, NULL);
+    /* Readers see either the old complete cache or the new complete cache. */
+    char *temporary = g_strdup_printf("%s.XXXXXX", blurred_path);
+    int fd = g_mkstemp(temporary);
+    gboolean saved = FALSE;
+    if (fd >= 0) {
+        close(fd);
+        saved = gdk_pixbuf_save(pb, temporary, "png", &err, NULL);
+        if (saved) saved = rename(temporary, blurred_path) == 0;
+        if (!saved) unlink(temporary);
+    }
+    g_free(temporary);
     g_object_unref(pb);
     if (err) { g_error_free(err); return NULL; }
-    return blurred_path;
+    return saved ? blurred_path : NULL;
 }
 
 /* ── PAM authentication ─────────────────────────────────────── */
@@ -273,6 +300,7 @@ static void dpms_on(void) {
         is_typing = FALSE;
         syncing = TRUE;
         for (int i = 0; i < n_windows; i++) {
+            if (!windows[i]) continue;
             GtkEntryBuffer *buf = gtk_entry_get_buffer(pw_entries[i]);
             gtk_entry_buffer_set_text(buf, "", -1);
             gtk_label_set_text(error_labels[i], "");
@@ -332,6 +360,7 @@ static gboolean update_time(gpointer data) {
     gboolean charging = is_charging();
 
     for (int i = 0; i < n_windows; i++) {
+        if (!windows[i]) continue;
         gtk_label_set_text(hour_labels[i], hour);
         gtk_label_set_text(minute_labels[i], minute);
         if (charging)
@@ -345,9 +374,11 @@ static gboolean update_time(gpointer data) {
 /* ── Password helpers ───────────────────────────────────────── */
 
 static const char *get_password(void) {
-    if (n_windows == 0) return "";
-    GtkEntryBuffer *buf = gtk_entry_get_buffer(pw_entries[0]);
-    return gtk_entry_buffer_get_text(buf);
+    for (int i = 0; i < n_windows; i++) {
+        if (!windows[i]) continue;
+        return gtk_entry_buffer_get_text(gtk_entry_get_buffer(pw_entries[i]));
+    }
+    return "";
 }
 
 static void set_password(const char *text) {
@@ -357,6 +388,7 @@ static void set_password(const char *text) {
 
     syncing = TRUE;
     for (int i = 0; i < n_windows; i++) {
+        if (!windows[i]) continue;
         gtk_editable_set_width_chars(GTK_EDITABLE(pw_entries[i]), chars);
         GtkEntryBuffer *buf = gtk_entry_get_buffer(pw_entries[i]);
         gtk_entry_buffer_set_text(buf, text, -1);
@@ -370,13 +402,14 @@ static void set_password(const char *text) {
 
 static gboolean quit_app(gpointer data) {
     (void)data;
-    g_application_quit(G_APPLICATION(app));
+    gtk_session_lock_instance_unlock(session_lock);
     return G_SOURCE_REMOVE;
 }
 
 static gboolean remove_shake(gpointer data) {
     (void)data;
     for (int i = 0; i < n_windows; i++) {
+        if (!windows[i]) continue;
         gtk_widget_remove_css_class(pw_frames[i], "shake");
         gtk_widget_remove_css_class(pw_frames[i], "pw-frame-error");
     }
@@ -388,25 +421,26 @@ static gboolean update_lockout(gpointer data) {
     int remaining = (int)(locked_until - g_get_real_time() / 1e6);
     if (remaining <= 0) {
         for (int i = 0; i < n_windows; i++)
-            gtk_label_set_text(error_labels[i], "");
+            if (windows[i]) gtk_label_set_text(error_labels[i], "");
         return G_SOURCE_REMOVE;
     }
     char msg[32];
     snprintf(msg, sizeof(msg), "wait %ds", remaining);
     for (int i = 0; i < n_windows; i++)
-        gtk_label_set_text(error_labels[i], msg);
+        if (windows[i]) gtk_label_set_text(error_labels[i], msg);
     return G_SOURCE_CONTINUE;
 }
 
 static gboolean on_auth_result(gpointer data) {
     gboolean success = GPOINTER_TO_INT(data);
+    auth_pending = FALSE;
 
     if (success) {
-        unlink(lock_file);
+        unlocking = TRUE;
         dpms_on();
         for (int i = 0; i < n_windows; i++) {
+            if (!windows[i]) continue;
             gtk_widget_add_css_class(content_boxes[i], "fadeout");
-            gtk_layer_set_keyboard_mode(windows[i], GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
         }
         g_timeout_add(300, quit_app, NULL);
     } else {
@@ -414,6 +448,7 @@ static gboolean on_auth_result(gpointer data) {
         int delay = fail_count > 1 ? (int)fmin(pow(2, fail_count - 1), 30) : 0;
 
         for (int i = 0; i < n_windows; i++) {
+            if (!windows[i]) continue;
             gtk_widget_add_css_class(pw_frames[i], "shake");
             gtk_widget_add_css_class(pw_frames[i], "pw-frame-error");
         }
@@ -424,11 +459,11 @@ static gboolean on_auth_result(gpointer data) {
             char msg[64];
             snprintf(msg, sizeof(msg), "wrong password — wait %ds", delay);
             for (int i = 0; i < n_windows; i++)
-                gtk_label_set_text(error_labels[i], msg);
+                if (windows[i]) gtk_label_set_text(error_labels[i], msg);
             g_timeout_add_seconds(1, update_lockout, NULL);
         } else {
             for (int i = 0; i < n_windows; i++)
-                gtk_label_set_text(error_labels[i], "wrong password");
+                if (windows[i]) gtk_label_set_text(error_labels[i], "wrong password");
         }
 
         set_password("");
@@ -444,32 +479,36 @@ static gpointer auth_thread(gpointer data) {
     AuthData *ad = data;
     gboolean ok = check_password(ad->user, ad->password);
     /* zero the password before freeing */
-    memset(ad->password, 0, sizeof(ad->password));
+    explicit_bzero(ad->password, sizeof(ad->password));
     free(ad);
     g_idle_add(on_auth_result, GINT_TO_POINTER(ok));
     return NULL;
 }
 
 static void try_unlock(void) {
+    if (auth_pending || unlocking) return;
     double now = g_get_real_time() / 1e6;
     if (now < locked_until) {
         int remaining = (int)(locked_until - now) + 1;
         char msg[32];
         snprintf(msg, sizeof(msg), "wait %ds", remaining);
         for (int i = 0; i < n_windows; i++)
-            gtk_label_set_text(error_labels[i], msg);
+            if (windows[i]) gtk_label_set_text(error_labels[i], msg);
         return;
     }
 
     const char *pw = get_password();
     if (!pw || !pw[0]) return;
 
-    AuthData *ad = malloc(sizeof(AuthData));
-    const char *user = getenv("USER");
-    snprintf(ad->user, sizeof(ad->user), "%s", user ? user : "");
+    if (strlen(pw) >= MAX_PW_LEN) return;
+    struct passwd *account = getpwuid(getuid());
+    if (!account) return;
+    AuthData *ad = g_new0(AuthData, 1);
+    snprintf(ad->user, sizeof(ad->user), "%s", account->pw_name);
     snprintf(ad->password, sizeof(ad->password), "%s", pw);
 
-    g_thread_new("pam-auth", auth_thread, ad);
+    auth_pending = TRUE;
+    g_thread_unref(g_thread_new("pam-auth", auth_thread, ad));
 }
 
 /* ── Key press handler ──────────────────────────────────────── */
@@ -477,6 +516,8 @@ static void try_unlock(void) {
 static gboolean on_key_press(GtkEventControllerKey *ctrl, guint keyval,
                              guint keycode, GdkModifierType state, gpointer data) {
     (void)ctrl; (void)keycode; (void)state; (void)data;
+
+    if (auth_pending || unlocking) return TRUE;
 
     reset_dpms_timer();
 
@@ -501,11 +542,13 @@ static gboolean on_key_press(GtkEventControllerKey *ctrl, guint keyval,
         is_typing = FALSE;
         syncing = TRUE;
         for (int i = 0; i < n_windows; i++) {
+            if (!windows[i]) continue;
             GtkEntryBuffer *buf = gtk_entry_get_buffer(pw_entries[i]);
             gtk_entry_buffer_set_text(buf, "", -1);
         }
         syncing = FALSE;
         for (int i = 0; i < n_windows; i++) {
+            if (!windows[i]) continue;
             gtk_label_set_text(error_labels[i], "");
             gtk_revealer_set_reveal_child(revealers[i], FALSE);
         }
@@ -518,7 +561,7 @@ static gboolean on_key_press(GtkEventControllerKey *ctrl, guint keyval,
         if (printable) {
             is_typing = TRUE;
             for (int i = 0; i < n_windows; i++)
-                gtk_revealer_set_reveal_child(revealers[i], TRUE);
+                if (windows[i]) gtk_revealer_set_reveal_child(revealers[i], TRUE);
             char ch[2] = { (char)keyval, '\0' };
             set_password(ch);
         }
@@ -559,7 +602,7 @@ static void apply_css(void) {
         ".time-minute.charging { color: #4d5952; }\n"
         ".pw-frame {\n"
         "  background-color: %s; border: 2px solid %s;\n"
-        "  border-radius: 20px; min-width: 180px; max-width: 350px;\n"
+        "  border-radius: 20px; min-width: 180px;\n"
         "  min-height: 44px; padding: 4px 14px;\n"
         "}\n"
         ".pw-fade-left {\n"
@@ -620,7 +663,21 @@ static void apply_css(void) {
 
 /* ── Window creation ────────────────────────────────────────── */
 
-static const char *blurred_file;
+static GdkTexture *background_texture;
+
+static gboolean load_cached_background(void) {
+    struct stat ws, bs;
+    if (stat(wallpaper, &ws) != 0 || stat(blurred_path, &bs) != 0 ||
+        bs.st_mtime < ws.st_mtime) return FALSE;
+    GError *error = NULL;
+    background_texture = gdk_texture_new_from_filename(blurred_path, &error);
+    if (error) {
+        g_warning("Background cache unreadable: %s", error->message);
+        g_error_free(error);
+        unlink(blurred_path);
+    }
+    return background_texture != NULL;
+}
 
 static GtkWidget *create_view(int idx) {
     char hour[8], minute[8];
@@ -725,39 +782,41 @@ static GtkWidget *create_view(int idx) {
     return box;
 }
 
-static void create_window(GdkMonitor *monitor) {
-    if (n_windows >= MAX_MONITORS) return;
-    int idx = n_windows++;
+static void on_window_unrealize(GtkWidget *widget, gpointer data) {
+    int idx = GPOINTER_TO_INT(data);
+    if (windows[idx] == GTK_WINDOW(widget)) windows[idx] = NULL;
+}
+
+static gboolean prevent_close(GtkWindow *window, gpointer data) {
+    (void)window; (void)data;
+    return TRUE;
+}
+
+static GtkWindow *build_window(void) {
+    int idx;
+    for (idx = 0; idx < n_windows && windows[idx]; idx++) {}
+    if (idx == MAX_MONITORS) {
+        g_warning("Too many displays; compositor will keep extra outputs blank and locked");
+        return NULL;
+    }
+    char *password = g_strdup(get_password());
+    if (idx == n_windows) n_windows++;
 
     GtkWindow *win = GTK_WINDOW(gtk_application_window_new(app));
     windows[idx] = win;
 
-    gtk_layer_init_for_window(win);
-    gtk_layer_set_layer(win, GTK_LAYER_SHELL_LAYER_OVERLAY);
-    gtk_layer_set_monitor(win, monitor);
-    gtk_layer_set_exclusive_zone(win, -1);
-    gtk_layer_set_keyboard_mode(win, GTK_LAYER_SHELL_KEYBOARD_MODE_EXCLUSIVE);
-    gtk_layer_set_namespace(win, "lockscreen");
-
-    gtk_layer_set_anchor(win, GTK_LAYER_SHELL_EDGE_TOP, TRUE);
-    gtk_layer_set_anchor(win, GTK_LAYER_SHELL_EDGE_BOTTOM, TRUE);
-    gtk_layer_set_anchor(win, GTK_LAYER_SHELL_EDGE_LEFT, TRUE);
-    gtk_layer_set_anchor(win, GTK_LAYER_SHELL_EDGE_RIGHT, TRUE);
+    g_signal_connect(win, "unrealize", G_CALLBACK(on_window_unrealize), GINT_TO_POINTER(idx));
+    g_signal_connect(win, "close-request", G_CALLBACK(prevent_close), NULL);
 
     GtkWidget *overlay = gtk_overlay_new();
     gtk_widget_set_vexpand(overlay, TRUE);
     gtk_widget_set_hexpand(overlay, TRUE);
-
-    if (blurred_file) {
-        GtkWidget *bg = gtk_picture_new_for_filename(blurred_file);
-        gtk_picture_set_content_fit(GTK_PICTURE(bg), GTK_CONTENT_FIT_COVER);
-        gtk_picture_set_can_shrink(GTK_PICTURE(bg), TRUE);
-        gtk_overlay_set_child(GTK_OVERLAY(overlay), bg);
-    } else {
-        GtkWidget *bg = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-        gtk_widget_add_css_class(bg, "main-bg");
-        gtk_overlay_set_child(GTK_OVERLAY(overlay), bg);
-    }
+    gtk_widget_add_css_class(overlay, "main-bg");
+    GtkWidget *bg = gtk_picture_new_for_paintable(GDK_PAINTABLE(background_texture));
+    backgrounds[idx] = GTK_PICTURE(bg);
+    gtk_picture_set_content_fit(backgrounds[idx], GTK_CONTENT_FIT_COVER);
+    gtk_picture_set_can_shrink(backgrounds[idx], TRUE);
+    gtk_overlay_set_child(GTK_OVERLAY(overlay), bg);
 
     GtkWidget *content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_valign(content, GTK_ALIGN_FILL);
@@ -773,60 +832,173 @@ static void create_window(GdkMonitor *monitor) {
     gtk_window_set_child(win, overlay);
 
     GtkEventController *key_ctrl = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(key_ctrl, GTK_PHASE_CAPTURE);
     g_signal_connect(key_ctrl, "key-pressed", G_CALLBACK(on_key_press), NULL);
     gtk_widget_add_controller(GTK_WIDGET(win), key_ctrl);
 
-    gtk_window_present(win);
+    set_password(password);
+    explicit_bzero(password, strlen(password));
+    g_free(password);
+    gtk_revealer_set_reveal_child(revealers[idx], is_typing);
+    update_time(NULL);
+    return win;
+}
+
+static void create_window(GtkSessionLockInstance *lock, GdkMonitor *monitor, gpointer data) {
+    (void)data;
+    GtkWindow *win = g_hash_table_lookup(prepared_windows, monitor);
+    if (win) g_hash_table_remove(prepared_windows, monitor);
+    else win = build_window();
+    if (win) gtk_session_lock_instance_assign_window_to_monitor(lock, win, monitor);
 }
 
 /* ── Activate ───────────────────────────────────────────────── */
 
+static void on_monitor(GtkSessionLockInstance *lock, GdkMonitor *monitor, gpointer data) {
+    (void)data;
+    if (gtk_session_lock_instance_is_locked(lock))
+        create_window(lock, monitor, NULL);
+    else
+        g_ptr_array_add(pending_monitors, g_object_ref(monitor));
+}
+
+static void on_locked(GtkSessionLockInstance *lock, gpointer data);
+static void on_failed(GtkSessionLockInstance *lock, gpointer data);
+static void on_unlocked(GtkSessionLockInstance *lock, gpointer data);
+
 static void on_activate(GtkApplication *a, gpointer data) {
     (void)data;
     app = a;
-
-    blurred_file = create_blurred_wallpaper();
-
-    GdkDisplay *display = gdk_display_get_default();
-    GListModel *monitors = gdk_display_get_monitors(display);
-    guint n = g_list_model_get_n_items(monitors);
-
-    for (guint i = 0; i < n; i++) {
-        GdkMonitor *mon = g_list_model_get_item(monitors, i);
-        create_window(mon);
-        g_object_unref(mon);
-    }
+    if (started) return;
+    started = TRUE;
+    g_application_hold(G_APPLICATION(app));
+    session_lock = gtk_session_lock_instance_new();
+    g_signal_connect(session_lock, "locked", G_CALLBACK(on_locked), NULL);
+    g_signal_connect(session_lock, "failed", G_CALLBACK(on_failed), NULL);
+    g_signal_connect(session_lock, "unlocked", G_CALLBACK(on_unlocked), NULL);
+    g_signal_connect(session_lock, "monitor", G_CALLBACK(on_monitor), NULL);
 
     apply_css();
+    /* Decode once and construct the complete UI before asking DWL to blank
+     * the desktop. No image replacement or blur work occurs after mapping. */
+    gint64 prepare_start = g_get_monotonic_time();
+    if (!load_cached_background()) {
+        if (create_blurred_wallpaper()) load_cached_background();
+    }
+    GListModel *monitors = gdk_display_get_monitors(gdk_display_get_default());
+    for (guint i = 0; i < g_list_model_get_n_items(monitors); i++) {
+        GdkMonitor *monitor = g_list_model_get_item(monitors, i);
+        GtkWindow *win = build_window();
+        if (win) g_hash_table_insert(prepared_windows, monitor, win);
+        else g_object_unref(monitor);
+    }
+    g_message("Complete lock UI prepared in %.1f ms before requesting lock",
+              (g_get_monotonic_time() - prepare_start) / 1000.0);
     update_time(NULL);
     g_timeout_add_seconds(1, update_time, NULL);
     reset_dpms_timer();
+    gtk_session_lock_instance_lock(session_lock);
 }
 
-/* ── Signal handler ─────────────────────────────────────────── */
+static void on_locked(GtkSessionLockInstance *lock, gpointer data) {
+    (void)data;
+    /* Security is established; only attach the already prepared windows. */
+    g_message("Session locked by compositor");
+    notify_parent(0);
+    finish_commands(0);
+    for (guint i = 0; i < pending_monitors->len; i++) {
+        GdkMonitor *monitor = g_ptr_array_index(pending_monitors, i);
+        if (gdk_monitor_is_valid(monitor)) create_window(lock, monitor, NULL);
+    }
+    g_ptr_array_set_size(pending_monitors, 0);
+    /* An output may have disappeared while preparing. Discard its unused UI. */
+    GHashTableIter iter;
+    gpointer value;
+    g_hash_table_iter_init(&iter, prepared_windows);
+    while (g_hash_table_iter_next(&iter, NULL, &value)) {
+        for (int i = 0; i < n_windows; i++)
+            if (windows[i] == value) windows[i] = NULL;
+        gtk_window_destroy(GTK_WINDOW(value));
+    }
+    g_hash_table_remove_all(prepared_windows);
+}
 
-static void on_signal(int sig) {
-    (void)sig;
-    dpms_on();
-    _exit(1);
+static void on_failed(GtkSessionLockInstance *lock, gpointer data) {
+    (void)lock; (void)data;
+    exit_status = 1;
+    g_warning("Could not acquire session lock");
+    g_ptr_array_set_size(pending_monitors, 0);
+    notify_parent(1);
+    finish_commands(1);
+    g_application_quit(G_APPLICATION(app));
+}
+
+static void on_unlocked(GtkSessionLockInstance *lock, gpointer data) {
+    (void)lock; (void)data;
+    finish_commands(1);
+    g_application_quit(G_APPLICATION(app));
+}
+
+static int on_command_line(GApplication *application, GApplicationCommandLine *cmd, gpointer data) {
+    (void)data;
+    if (unlocking || exit_status) return 1;
+    if (session_lock && gtk_session_lock_instance_is_locked(session_lock)) return 0;
+    g_ptr_array_add(pending_commands, g_object_ref(cmd));
+    g_application_activate(application);
+    return exit_status;
 }
 
 /* ── Main ───────────────────────────────────────────────────── */
 
 int main(int argc, char *argv[]) {
-    signal(SIGTERM, on_signal);
-    signal(SIGINT, on_signal);
+    /* Fork before GTK starts threads. Parent returns only after a locked reply. */
+    if (argc == 2 && !strcmp(argv[1], "-f")) {
+        int fds[2];
+        if (pipe(fds) < 0) return 1;
+        pid_t pid = fork();
+        if (pid < 0) return 1;
+        if (pid > 0) {
+            close(fds[1]);
+            char result = '0';
+            ssize_t n;
+            do { n = read(fds[0], &result, 1); } while (n < 0 && errno == EINTR);
+            close(fds[0]);
+            return n == 1 && result == '1' ? 0 : 1;
+        }
+        close(fds[0]);
+        ready_fd = fds[1];
+        fcntl(ready_fd, F_SETFD, FD_CLOEXEC);
+        if (setsid() < 0) return 1;
+        argc = 1;
+        argv[1] = NULL;
+    }
+    signal(SIGPIPE, SIG_IGN);
 
     srand(time(NULL));
     chosen_quote = &quotes[rand() % N_QUOTES];
 
-    build_lock_path();
+    umask(077);
+    char *cache_dir = g_build_filename(g_get_user_cache_dir(), "custom-lock", NULL);
+    if (g_mkdir_with_parents(cache_dir, 0700) != 0)
+        g_warning("Could not create background cache directory");
+    snprintf(blurred_path, sizeof(blurred_path), "%s/background.png", cache_dir);
+    g_free(cache_dir);
+    snprintf(wallpaper, sizeof(wallpaper), "%s/Pictures/wallpapers/clouds.jpg", g_get_home_dir());
+    if (argc == 2 && !strcmp(argv[1], "--prepare-background"))
+        return create_blurred_wallpaper() ? 0 : 1;
     load_palette();
 
-    app = gtk_application_new("com.custom.lockscreen", G_APPLICATION_DEFAULT_FLAGS);
+    pending_commands = g_ptr_array_new_with_free_func(g_object_unref);
+    pending_monitors = g_ptr_array_new_with_free_func(g_object_unref);
+    prepared_windows = g_hash_table_new_full(g_direct_hash, g_direct_equal, g_object_unref, NULL);
+    app = gtk_application_new("com.custom.lockscreen", G_APPLICATION_HANDLES_COMMAND_LINE);
     g_signal_connect(app, "activate", G_CALLBACK(on_activate), NULL);
+    g_signal_connect(app, "command-line", G_CALLBACK(on_command_line), NULL);
 
     int status = g_application_run(G_APPLICATION(app), argc, argv);
+    if (exit_status) status = exit_status;
+    /* A secondary invocation returns after the primary confirms its lock. */
+    notify_parent(!started ? status : 1);
     g_object_unref(app);
     return status;
 }

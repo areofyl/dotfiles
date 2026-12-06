@@ -91,8 +91,15 @@ lspc.ls_map = dofile(source_path .. 'supported-servers.lua')
 --- Return the name of the language server for this syntax
 -- @param syntax the syntax the language server should support
 -- @return the name of the languauge server configured for syntax
-local function get_ls_name_for_syntax(syntax)
-  local ls_def = lspc.ls_map[syntax]
+local function server_config(syntax, win)
+  if lspc.resolve_server then
+    return lspc.resolve_server(syntax, win)
+  end
+  return lspc.ls_map[syntax]
+end
+
+local function get_ls_name_for_syntax(syntax, win)
+  local ls_def = server_config(syntax, win)
   if not ls_def then
     return nil, 'No language server available for ' .. syntax
   end
@@ -1210,7 +1217,7 @@ function lspc.get_running_ls(win, explicit_syntax)
     end
 
   else -- Use the syntax to guess the language server
-    local ls_name, err = get_ls_name_for_syntax(syntax)
+    local ls_name, err = get_ls_name_for_syntax(syntax, win)
     if err then
       return nil, err
     end
@@ -1311,7 +1318,7 @@ end
 local function find_root_uri(ls, file_path)
   local globs = ''
 
-  local roots = ls.roots
+  local roots = ls.conf.roots
   if roots then
     for _, glob in ipairs(roots) do
       globs = globs .. glob .. '\n'
@@ -1331,11 +1338,11 @@ local function find_root_uri(ls, file_path)
   return root_path and path_to_uri(root_path)
 end
 
-local function ls_start(ls, init_options)
+local function ls_start(ls, init_options, win)
   ls.fd = vis:communicate(ls.name, 'exec ' .. ls.conf.cmd)
 
   -- detect the workspace root
-  ls.rootUri = vis.win.file and find_root_uri(ls, vis.win.file.path)
+  ls.rootUri = win and win.file and win.file.path and find_root_uri(ls, win.file.path)
 
   -- register the response handler
   vis.events.subscribe(vis.events.PROCESS_RESPONSE, function(name, event, code, msg)
@@ -1392,16 +1399,15 @@ function LanguageServer.new(ls_conf)
   return ls
 end
 
-local function lspc_start_server(syntax)
-  local ls_conf = lspc.ls_map[syntax]
+local function lspc_start_server(syntax, win)
+  local ls_conf = server_config(syntax, win)
   if not ls_conf then
     return nil, 'No language server available for ' .. syntax
   end
 
   local exe = ls_conf.cmd:gmatch('%S+')()
   if not os.execute('type ' .. exe .. '>/dev/null 2>/dev/null') then
-    -- remove the configured language server
-    lspc.ls_map[syntax] = nil
+    -- Keep the mapping: another project may resolve to a different server.
     local msg = string.format('Language server for %s configured but %s not found', syntax, exe)
     -- the warning will be visual if the language server was automatically startet
     -- if the user tried to start teh server manually they will see msg as error
@@ -1415,7 +1421,7 @@ local function lspc_start_server(syntax)
 
   local ls = LanguageServer.new(ls_conf)
   lspc.running[ls_conf.name] = ls
-  ls_start(ls, ls_conf.init_options)
+  ls_start(ls, ls_conf.init_options, win)
 
   return ls
 end
@@ -1902,7 +1908,7 @@ vis:command_register('lspc-start-server', function(argv, _, win)
     lspc:err('no language specified')
   end
 
-  local _, err = lspc_start_server(syntax)
+  local _, err = lspc_start_server(syntax, win)
   if err then
     lspc:err(err)
   end
@@ -2010,7 +2016,7 @@ end, 'close the navigation window')
 -- vis-lspc event hooks
 vis.events.subscribe(vis.events.WIN_OPEN, function(win)
   if lspc.autostart and win.syntax then
-    lspc_start_server(win.syntax)
+    lspc_start_server(win.syntax, win)
   end
 end)
 

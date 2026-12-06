@@ -173,9 +173,6 @@ produce-tags)
                 occ=$3
                 sel=$4
                 urg=$6
-                if [ "$sel" = "1023" ] || [ "$sel" = "511" ] || [ "$sel" = "63" ]; then
-                    sel=1
-                fi
                 printf '%s %s %s\n' "$occ" "$sel" "$urg" > "${state_file}-${mon}"
                 printf '%s %s %s\n' "$occ" "$sel" "$urg" > "$state_file"
                 notify_waybar

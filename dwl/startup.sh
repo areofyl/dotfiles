@@ -11,12 +11,11 @@ pkill -f 'glance watch' 2>/dev/null
 pkill -f 'lock.sh --listen' 2>/dev/null
 pkill -f 'gdbus.*login1.*session' 2>/dev/null
 pkill -f 'gdbus.*login1$' 2>/dev/null
-pkill -f 'lockscreen.py' 2>/dev/null
 pkill -f 'lock.sh' 2>/dev/null
 rm -f /tmp/dwl-status "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/dwl-locked"
 
 # external display: force 2560x1440 if connected (preferred 4K@30 broken on apple-dcp)
-if wlr-randr 2>/dev/null | grep -q 'DP-1'; then
+if wlr-randr 2>/dev/null | grep -q '^DP-1[[:space:]]'; then
     wlr-randr --output eDP-1 --pos 0,0 --output DP-1 --mode 3840x2160@30.000000 --pos 2560,0 &
 else
     wlr-randr --output eDP-1 --pos 0,0 &
@@ -28,7 +27,7 @@ sleep 1
 (
     prev=""
     while true; do
-        curr=$(wlr-randr 2>/dev/null | grep -c 'DP-1')
+        curr=$(wlr-randr 2>/dev/null | grep -c '^DP-1[[:space:]]')
         if [ "$curr" != "$prev" ] && [ "$curr" -gt 0 ]; then
             sleep 0.5
             wlr-randr --output eDP-1 --pos 0,0 --output DP-1 --mode 3840x2160@30.000000 --pos 2560,0
@@ -47,15 +46,17 @@ sleep 1 && /usr/libexec/xdg-desktop-portal -r &
 
 # wallpaper
 swaybg -i /home/aarav/Pictures/wallpapers/clouds.jpg -m fill &
+# Prepare the persistent lock-screen background before the first lock.
+/usr/bin/lockscreen --prepare-background &
 
 # idle + lock + lock before suspend (lid close)
-swayidle \
+swayidle -w \
     timeout 300 'brightnessctl -s && brightnessctl set 10%' \
         resume 'brightnessctl -r' \
     timeout 360 '/home/aarav/.config/custom-lock/lock.sh' \
     timeout 600 '/home/aarav/.config/custom-lock/suspend.sh' \
     before-sleep '/home/aarav/.config/custom-lock/lock.sh' \
-    after-resume 'sleep 1 && wlr-randr --output eDP-1 --on --pos 0,0; wlr-randr 2>/dev/null | grep -q DP-1 && wlr-randr --output DP-1 --mode 3840x2160@30.000000 --pos 2560,0' &
+    after-resume 'sh /home/aarav/.config/dwl/resume-displays.sh' &
 
 # listen for power button / loginctl lock-session (delay for session registration)
 (sleep 3 && /home/aarav/.config/custom-lock/lock.sh --listen) &

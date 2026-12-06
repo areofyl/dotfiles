@@ -16,9 +16,8 @@ case "$1" in
     [ -z "$SESSION_PATH" ] && exit 1
 
     lock_screen() {
-        if ! pgrep -f "lockscreen.py" > /dev/null; then
-            /home/aarav/.config/custom-lock/lock.sh &
-        fi
+        # The locker coordinates simultaneous requests through GApplication.
+        /home/aarav/.config/custom-lock/lock.sh &
     }
 
     # Monitor session Lock signal (power button)
@@ -45,24 +44,9 @@ case "$1" in
     ;;
 
 *)
-    LOCK_FILE="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/dwl-locked"
-
-    # Skip if already locked
-    [ -f "$LOCK_FILE" ] && exit 0
-
-    # Blank screen immediately
-    SAVED_BRIGHTNESS=$(brightnessctl g 2>/dev/null)
-    brightnessctl s 0 2>/dev/null
-
-    touch "$LOCK_FILE"
-    # Restart the lockscreen if it crashes
-    (while [ -f "$LOCK_FILE" ]; do
-        ~/.config/custom-lock/lockscreen
-        [ -f "$LOCK_FILE" ] && sleep 0.5
-    done) &
-    sleep 0.4
-
-    # Restore brightness once lockscreen overlay is covering the screen
-    [ -n "$SAVED_BRIGHTNESS" ] && brightnessctl s "$SAVED_BRIGHTNESS" 2>/dev/null
+    # -f returns only after the compositor acknowledges the session lock.
+    # If the locker crashes afterward, the compositor keeps the session locked.
+    exec /usr/bin/lockscreen -f \
+        >> "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/custom-lock.log" 2>&1
     ;;
 esac

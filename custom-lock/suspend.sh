@@ -7,6 +7,5 @@ done
 # Wait for spurious SMC HID events from DP disconnect to drain
 sleep 5
 
+# Display restoration is handled by swayidle's after-resume callback.
 systemctl suspend
-
-wlr-randr --output eDP-1 --on --pos 0,0 2>/dev/null
