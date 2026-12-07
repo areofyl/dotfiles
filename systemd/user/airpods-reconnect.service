@@ -1,0 +1,8 @@
+[Unit]
+Description=Reconnect paired AirPods when Bluetooth is enabled
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/dotfiles/scripts/airpods-reconnect.py
+TimeoutStartSec=20
+NoNewPrivileges=yes

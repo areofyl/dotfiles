@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <object class="GtkMenu" id="menu">
+    <child>
+      <object class="GtkMenuItem" id="toggle">
+        <property name="visible">True</property>
+        <property name="label">Toggle Bluetooth</property>
+      </object>
+    </child>
+  </object>
+</interface>

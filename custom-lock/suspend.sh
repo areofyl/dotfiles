@@ -9,3 +9,9 @@ sleep 5
 
 # Display restoration is handled by swayidle's after-resume callback.
 systemctl suspend
+status=$?
+if [ "$status" -ne 0 ]; then
+    logger -t dwl-suspend -- "Suspend failed (status $status); restoring displays"
+    sh "$HOME/.config/dwl/resume-displays.sh"
+fi
+exit "$status"

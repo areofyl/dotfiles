@@ -81,7 +81,6 @@ static const Quote quotes[] = {
 static GtkApplication *app;
 static GtkSessionLockInstance *session_lock;
 static GPtrArray *pending_commands;
-static GPtrArray *pending_monitors;
 static GHashTable *prepared_windows;
 static int ready_fd = -1;
 static int exit_status;
@@ -350,7 +349,7 @@ static gboolean is_charging(void) {
     fclose(f);
     char *nl = strchr(buf, '\n');
     if (nl) *nl = '\0';
-    return !strcmp(buf, "Charging") || !strcmp(buf, "Full");
+    return !strcmp(buf, "Charging");
 }
 
 static gboolean update_time(gpointer data) {
@@ -856,10 +855,9 @@ static void create_window(GtkSessionLockInstance *lock, GdkMonitor *monitor, gpo
 
 static void on_monitor(GtkSessionLockInstance *lock, GdkMonitor *monitor, gpointer data) {
     (void)data;
-    if (gtk_session_lock_instance_is_locked(lock))
-        create_window(lock, monitor, NULL);
-    else
-        g_ptr_array_add(pending_monitors, g_object_ref(monitor));
+    /* Supply buffers before the locked reply so the compositor can present
+     * the completed UI directly instead of an intermediate blank frame. */
+    create_window(lock, monitor, NULL);
 }
 
 static void on_locked(GtkSessionLockInstance *lock, gpointer data);
@@ -901,16 +899,11 @@ static void on_activate(GtkApplication *a, gpointer data) {
 }
 
 static void on_locked(GtkSessionLockInstance *lock, gpointer data) {
-    (void)data;
+    (void)lock; (void)data;
     /* Security is established; only attach the already prepared windows. */
     g_message("Session locked by compositor");
     notify_parent(0);
     finish_commands(0);
-    for (guint i = 0; i < pending_monitors->len; i++) {
-        GdkMonitor *monitor = g_ptr_array_index(pending_monitors, i);
-        if (gdk_monitor_is_valid(monitor)) create_window(lock, monitor, NULL);
-    }
-    g_ptr_array_set_size(pending_monitors, 0);
     /* An output may have disappeared while preparing. Discard its unused UI. */
     GHashTableIter iter;
     gpointer value;
@@ -927,10 +920,11 @@ static void on_failed(GtkSessionLockInstance *lock, gpointer data) {
     (void)lock; (void)data;
     exit_status = 1;
     g_warning("Could not acquire session lock");
-    g_ptr_array_set_size(pending_monitors, 0);
     notify_parent(1);
     finish_commands(1);
-    g_application_quit(G_APPLICATION(app));
+    /* A denial may arrive inside GTK's surface-creation roundtrip. Stop now
+     * rather than returning into presentation of a rejected lock surface. */
+    _exit(EXIT_FAILURE);
 }
 
 static void on_unlocked(GtkSessionLockInstance *lock, gpointer data) {
@@ -989,7 +983,6 @@ int main(int argc, char *argv[]) {
     load_palette();
 
     pending_commands = g_ptr_array_new_with_free_func(g_object_unref);
-    pending_monitors = g_ptr_array_new_with_free_func(g_object_unref);
     prepared_windows = g_hash_table_new_full(g_direct_hash, g_direct_equal, g_object_unref, NULL);
     app = gtk_application_new("com.custom.lockscreen", G_APPLICATION_HANDLES_COMMAND_LINE);
     g_signal_connect(app, "activate", G_CALLBACK(on_activate), NULL);

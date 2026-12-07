@@ -82,7 +82,7 @@ tooltip label {
 
 /* ===== Center: clock ===== */
 
-#clock {
+#clock, #custom-clock {
     color: #c4ccd4;
     padding: 0 14px;
 }

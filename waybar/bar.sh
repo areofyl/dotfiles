@@ -68,20 +68,9 @@ battery)
     discharging=0
     case "$status" in
         Charging)       charging=1 ;;
-        Full|"Not charging") ;;
-        *)              discharging=1 ;;
+        Discharging)    discharging=1 ;;
+        *)              ;; # Full, Not charging, or Unknown: no rate estimate.
     esac
-
-    if [ "$charging" -eq 0 ] && [ "$discharging" -eq 0 ] && [ "$capacity" -lt 100 ]; then
-        if [ -f /sys/class/power_supply/macsmc-ac/online ]; then
-            ac=$(cat /sys/class/power_supply/macsmc-ac/online)
-            if [ "$ac" = "1" ]; then
-                charging=1
-            else
-                discharging=1
-            fi
-        fi
-    fi
 
     if [ "$charging" -eq 1 ]; then
         text="[${capacity}%+]"

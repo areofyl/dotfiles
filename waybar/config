@@ -9,7 +9,7 @@
         "margin-right": 0,
         "margin-bottom": 0,
         "modules-left": ["custom/tag1","custom/tag2","custom/tag3","custom/tag4","custom/tag5","custom/tag6","custom/tag7","custom/tag8","custom/tag9","custom/tag10"],
-        "modules-center": ["clock"],
+        "modules-center": ["custom/clock"],
         "modules-right": ["custom/glance", "wireplumber", "network", "custom/bluetooth", "custom/battery", "idle_inhibitor"],
         
         "custom/glance": {
@@ -35,22 +35,15 @@
         "custom/tag9":  { "exec": "~/.config/waybar/bar.sh tag eDP-1 9",  "return-type": "json", "signal": 8, "interval": "once", "tooltip": false },
         "custom/tag10": { "exec": "~/.config/waybar/bar.sh tag eDP-1 10", "return-type": "json", "signal": 8, "interval": "once", "tooltip": false },
         
-        "clock": {
-            "interval": 60,
-            "format": "[{:%I:%M %p}]",
-            "format-alt": "[{:%I:%M:%S %p - %A, %B %d, %Y}]",
-            "tooltip-format": "<span font_family='FantasqueSansM Nerd Font Mono'>{calendar}</span>",
-            "calendar": {
-                "mode": "month",
-                "mode-mon-col": 12,
-                "on-scroll": 1,
-                "format": {
-                    "months":   "<b>{}</b>",
-                    "days":     "{}",
-                    "weekdays": "{}",
-                    "today":    "<u>{}</u>"
-                }
-            }
+        "custom/clock": {
+            "exec": "python3 ~/.config/waybar/clock.py stream eDP-1",
+            "return-type": "json",
+            "restart-interval": 1,
+            "exec-on-event": false,
+            "on-click": "python3 ~/.config/waybar/clock.py toggle eDP-1",
+            "on-scroll-up": "python3 ~/.config/waybar/clock.py previous eDP-1",
+            "on-scroll-down": "python3 ~/.config/waybar/clock.py next eDP-1",
+            "tooltip": true
         },
 
         "wireplumber": {
@@ -73,6 +66,11 @@
 
         "custom/bluetooth": {
             "exec": "python3 ~/.config/waybar/bluetooth.py",
+            "menu": "on-click",
+            "menu-file": "/home/aarav/.config/waybar/bluetooth-menu.xml",
+            "menu-actions": {
+                "toggle": "sh /home/aarav/.config/waybar/bluetooth-menu.sh --toggle"
+            },
             "return-type": "json",
             "interval": 5,
             "tooltip": false
@@ -104,7 +102,7 @@
         "margin-right": 0,
         "margin-bottom": 0,
         "modules-left": ["custom/tag1","custom/tag2","custom/tag3","custom/tag4","custom/tag5","custom/tag6","custom/tag7","custom/tag8","custom/tag9","custom/tag10"],
-        "modules-center": ["clock"],
+        "modules-center": ["custom/clock"],
         "modules-right": ["custom/glance", "wireplumber", "network", "custom/bluetooth", "custom/battery", "idle_inhibitor"],
 
         "custom/glance": {
@@ -139,6 +137,11 @@
 
         "custom/bluetooth": {
             "exec": "python3 ~/.config/waybar/bluetooth.py",
+            "menu": "on-click",
+            "menu-file": "/home/aarav/.config/waybar/bluetooth-menu.xml",
+            "menu-actions": {
+                "toggle": "sh /home/aarav/.config/waybar/bluetooth-menu.sh --toggle"
+            },
             "return-type": "json",
             "interval": 5,
             "tooltip": false
@@ -171,22 +174,15 @@
         "custom/tag9":  { "exec": "~/.config/waybar/bar.sh tag DP-1 9",  "return-type": "json", "signal": 8, "interval": "once", "tooltip": false },
         "custom/tag10": { "exec": "~/.config/waybar/bar.sh tag DP-1 10", "return-type": "json", "signal": 8, "interval": "once", "tooltip": false },
 
-        "clock": {
-            "interval": 60,
-            "format": "[{:%I:%M %p}]",
-            "format-alt": "[{:%I:%M:%S %p - %A, %B %d, %Y}]",
-            "tooltip-format": "<span font_family='FantasqueSansM Nerd Font Mono'>{calendar}</span>",
-            "calendar": {
-                "mode": "month",
-                "mode-mon-col": 12,
-                "on-scroll": 1,
-                "format": {
-                    "months":   "<b>{}</b>",
-                    "days":     "{}",
-                    "weekdays": "{}",
-                    "today":    "<u>{}</u>"
-                }
-            }
+        "custom/clock": {
+            "exec": "python3 ~/.config/waybar/clock.py stream DP-1",
+            "return-type": "json",
+            "restart-interval": 1,
+            "exec-on-event": false,
+            "on-click": "python3 ~/.config/waybar/clock.py toggle DP-1",
+            "on-scroll-up": "python3 ~/.config/waybar/clock.py previous DP-1",
+            "on-scroll-down": "python3 ~/.config/waybar/clock.py next DP-1",
+            "tooltip": true
         }
         
     }

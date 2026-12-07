@@ -70,6 +70,9 @@ swayidle -w \
 # status bar
 waybar > /dev/null 2>&1 &
 
+# Quill keeps counting without opening a window.
+/home/aarav/Projects/quill/quill --background &
+
 # forward dwl status (our stdin) to file for waybar's tail -f
 # must stay in foreground to keep the stdin pipe alive
 exec cat > /tmp/dwl-status

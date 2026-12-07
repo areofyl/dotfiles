@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodically check for disconnected AirPods
+
+[Timer]
+OnStartupSec=20s
+OnUnitInactiveSec=15s
+AccuracySec=1s
+Unit=airpods-reconnect.service
+
+[Install]
+WantedBy=timers.target
