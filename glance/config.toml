@@ -5,7 +5,7 @@
 watch_dirs = ["~/Pictures/screenshots", "~/Downloads"]
 
 # RTMIN+N signal to poke waybar on new file
-signal_number = 8
+signal_number = 9
 
 # auto-dismiss the waybar widget after N seconds
 dismiss_seconds = 10
@@ -14,10 +14,10 @@ dismiss_seconds = 10
 ignore_suffixes = [".part", ".crdownload", ".tmp"]
 
 # pixels from top of screen to below waybar (menu appears here)
-bar_height = 39
+bar_height = 28
 
 # horizontal position (global X pixel) to anchor the menu; omit to use cursor position
-menu_x = 2026
+# Position and bar height are measured by the Waybar geometry helper.
 
 # number of files to remember in history
 history_size = 5
@@ -41,9 +41,10 @@ drag_command = "builtin"
 
 # menu appearance
 [menu_style]
-background = "rgba(30,30,46,0.95)"
-text_color = "#cdd6f4"
-secondary_color = "#a6adc8"
-button_background = "rgba(255,255,255,0.08)"
-button_hover = "rgba(255,255,255,0.15)"
-border_radius = 12
+stylesheet = "~/.config/glance/style.css"
+background = "#10141a"
+text_color = "#c4ccd4"
+secondary_color = "#5a6470"
+button_background = "transparent"
+button_hover = "#242c36"
+border_radius = 0

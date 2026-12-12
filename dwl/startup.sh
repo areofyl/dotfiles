@@ -68,7 +68,7 @@ swayidle -w \
 ~/.local/bin/glance watch &
 
 # status bar
-waybar > /dev/null 2>&1 &
+~/.config/waybar/start.sh > /dev/null 2>&1 &
 
 # Quill keeps counting without opening a window.
 /home/aarav/Projects/quill/quill --background &
