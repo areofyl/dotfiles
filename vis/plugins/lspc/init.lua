@@ -98,12 +98,21 @@ local function server_config(syntax, win)
   return lspc.ls_map[syntax]
 end
 
+local find_root_uri
+
+local function server_identity(conf, win)
+  local path = win and win.file and win.file.path
+  local root = path and find_root_uri({conf = conf}, path)
+  root = root or (path and ('file://' .. util.dirname(path)))
+  return conf.name .. "@" .. (root or ""), root
+end
+
 local function get_ls_name_for_syntax(syntax, win)
   local ls_def = server_config(syntax, win)
   if not ls_def then
     return nil, 'No language server available for ' .. syntax
   end
-  return ls_def.name
+  return (server_identity(ls_def, win))
 end
 
 -- Document position code
@@ -1315,7 +1324,7 @@ end
 -- @param ls the language server
 -- @param file_path the path to the file to find the root project of
 -- @return the URI of the root project or nil if none was found
-local function find_root_uri(ls, file_path)
+find_root_uri = function(ls, file_path)
   local globs = ''
 
   local roots = ls.conf.roots
@@ -1338,15 +1347,12 @@ local function find_root_uri(ls, file_path)
   return root_path and path_to_uri(root_path)
 end
 
-local function ls_start(ls, init_options, win)
-  ls.fd = vis:communicate(ls.name, 'exec ' .. ls.conf.cmd)
-
-  -- detect the workspace root
-  ls.rootUri = win and win.file and win.file.path and find_root_uri(ls, win.file.path)
+local function ls_start(ls, init_options)
+  ls.fd = vis:communicate(ls.process_name, 'exec ' .. ls.conf.cmd)
 
   -- register the response handler
   vis.events.subscribe(vis.events.PROCESS_RESPONSE, function(name, event, code, msg)
-    if name ~= ls.name then
+    if name ~= ls.process_name then
       return
     end
 
@@ -1357,7 +1363,7 @@ local function ls_start(ls, init_options, win)
         vis:info('language server received signal: ' .. code)
       end
 
-      lspc.running[ls.name] = nil
+      if lspc.running[ls.key] == ls then lspc.running[ls.key] = nil end
       return
     end
 
@@ -1399,6 +1405,8 @@ function LanguageServer.new(ls_conf)
   return ls
 end
 
+local process_serial = 0
+
 local function lspc_start_server(syntax, win)
   local ls_conf = server_config(syntax, win)
   if not ls_conf then
@@ -1415,13 +1423,17 @@ local function lspc_start_server(syntax, win)
     return nil, msg
   end
 
-  if lspc.running[ls_conf.name] then
+  local key, root = server_identity(ls_conf, win)
+  if lspc.running[key] then
     return nil, 'Already a language server running for ' .. syntax
   end
 
   local ls = LanguageServer.new(ls_conf)
-  lspc.running[ls_conf.name] = ls
-  ls_start(ls, ls_conf.init_options, win)
+  process_serial = process_serial + 1
+  ls.key, ls.rootUri = key, root
+  ls.process_name = ls_conf.name .. ':' .. process_serial
+  lspc.running[key] = ls
+  ls_start(ls, ls_conf.init_options)
 
   return ls
 end
@@ -2084,8 +2096,11 @@ vis.events.subscribe(vis.events.FILE_CLOSE, function(closed_file)
 end)
 
 vis.events.subscribe(lspc.events.LS_INITIALIZED, function(ls)
-  if vis.win and vis.win.file and lspc_get_usable_ls(vis.win) == ls then
-    lspc_open(ls, vis.win, vis.win.file)
+  for win in vis:windows() do
+    if win.file and win.file.path and lspc_get_usable_ls(win) == ls
+        and not ls:is_file_opened(win.file) then
+      lspc_open(ls, win, win.file)
+    end
   end
 end)
 

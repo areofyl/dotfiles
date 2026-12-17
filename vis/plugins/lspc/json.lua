@@ -107,18 +107,21 @@ end
 
 -- Expects the given pos to be the first character after the opening quote.
 -- Returns val, pos; the returned pos is after the closing quote character.
-local function parse_str_val(str, pos, val)
-  val = val or ''
-  local early_end_error = 'End of input found while parsing string.'
-  if pos > #str then error(early_end_error) end
-  local c = str:sub(pos, pos)
-  if c == '"'  then return val, pos + 1 end
-  if c ~= '\\' then return parse_str_val(str, pos + 1, val .. c) end
-  -- We must have a \ character.
+local function parse_str_val(str, pos)
+  local parts = {}
   local esc_map = {b = '\b', f = '\f', n = '\n', r = '\r', t = '\t'}
-  local nextc = str:sub(pos + 1, pos + 1)
-  if not nextc then error(early_end_error) end
-  return parse_str_val(str, pos + 2, val .. (esc_map[nextc] or nextc))
+  while true do
+    local special = str:find('[\\"]', pos)
+    if not special then error('End of input found while parsing string.') end
+    if special > pos then parts[#parts + 1] = str:sub(pos, special - 1) end
+    if str:sub(special, special) == '"' then
+      return table.concat(parts), special + 1
+    end
+    local escaped = str:sub(special + 1, special + 1)
+    if escaped == '' then error('End of input found while parsing string.') end
+    parts[#parts + 1] = esc_map[escaped] or escaped
+    pos = special + 2
+  end
 end
 
 -- Returns val, pos; the returned pos is after the number's final character.

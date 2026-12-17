@@ -1,7 +1,8 @@
+local paste = require('plugins/paste')
 local fm = require('plugins/fm')
 require('plugins/complete-filename')
 local autoclose = require('plugins/autoclose')
-autoclose.enabled = function() return not fm.active() end
+autoclose.enabled = function() return not paste.active() and not fm.active() and not fm.is_preview() end
 
 local colorizer = require('plugins/colorizer')
 colorizer.three = true
@@ -12,6 +13,7 @@ local lspc = require('plugins/lspc')
 if not lspc.ls_map then return { fm = fm } end
 
 lspc.key_filter = function(mode, key)
+	if fm.is_preview() then return false end
 	if not fm.active() then return true end
 	if mode == vis.modes.NORMAL then fm.handle_key(key) end
 	return false

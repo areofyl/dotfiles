@@ -195,8 +195,11 @@ end
 -- @param globs a new line separated string of file globs
 -- @param start the starting path
 function util.find_upwards(globs, start)
-  local status, out = util.vis_pipe(globs, '\'' .. source_path:gsub('\'', '\'\\\'\'') ..
-                                        '/tools/find-upwards\' "' .. start .. '"')
+  local function quote(value)
+    return "'" .. value:gsub("'", "'\\''") .. "'"
+  end
+  local status, out = util.vis_pipe(globs, quote(source_path .. '/tools/find-upwards') ..
+                                        ' ' .. quote(start))
 
   if status ~= 0 or out == nil then
     return nil

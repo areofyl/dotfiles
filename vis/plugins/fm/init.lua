@@ -1,6 +1,9 @@
 -- vis-fm: a dired-style file browser with editable rename listings.
 local fs = require('plugins/fm/fs')
 local rename = require('plugins/fm/rename')
+local preview = require('plugins/fm/preview')
+local style = require('plugins/fm/style')
+local jobs = require('plugins/fm/jobs')
 local esc, run, output = fs.esc, fs.run, fs.output
 local M = {}
 
@@ -75,6 +78,7 @@ local function scan(s)
 end
 
 local function refresh(s, entries)
+	local invalidate_previews = entries == nil
 	if session() == s and not can_refresh(vis.win.file) then return false end
 	local message
 	if not entries then entries, message = scan(s) end
@@ -87,13 +91,33 @@ local function refresh(s, entries)
 		vis:info('Cannot write browser listing')
 		return false
 	end
+	if s.preview then s.preview.suspended = true end
 	if session() == s then
 		vis:command('e!')
 	else
 		vis:command('e ' .. vis_path(s.path))
 	end
+	if s.preview then
+		s.preview.browser = vis.win
+		s.preview.suspended = false
+	end
 	if session() ~= s then return false end
 	s.original = entries
+	s.attach = M.attach
+	M.attach(vis.win)
+	vis.win:set_syntax(nil)
+	s.preview_generations = s.preview_generations or {}
+	s.preview_generations[s.dir] = (s.preview_generations[s.dir] or 0) + (invalidate_previews and 1 or 0)
+	s.generation = (s.generation or 0) + 1
+	local generation = s.generation
+	s.metadata = {}
+	jobs.start({'inspect', s.dir}, function(result)
+		if s.generation ~= generation then return end
+		s.metadata = result.entries or {}
+		for win in vis:windows() do
+			if session(win) == s then win:draw() end
+		end
+	end)
 	local target = cursor_memory[s.dir]
 	for i, name in ipairs(entries) do
 		if name == target then vis.win.selection:to(i, 1); return true end
@@ -143,6 +167,7 @@ function M.open(directory)
 		if fresh then sessions[s.path] = nil; os.remove(s.path) end
 		return false
 	end
+	if fresh then preview.toggle(s) end
 	if message then vis:info(message) end
 	return true
 end
@@ -171,6 +196,7 @@ local function enter()
 		if encoding == 'binary' and mime ~= 'inode/x-empty' and mime ~= 'application/x-empty' then
 			os.execute('xdg-open ' .. esc(path) .. ' >/dev/null 2>&1 &')
 		else
+			preview.close(s)
 			vis:command('e ' .. vis_path(path))
 		end
 	end
@@ -180,6 +206,7 @@ local function close_browser(keep_editor)
 	if pending_edits() then return end
 	local s = session()
 	cursor_memory[s.dir] = get_line()
+	preview.close(s)
 	if s.prev_file then
 		vis:command('e ' .. vis_path(s.prev_file))
 	elseif keep_editor then
@@ -194,7 +221,7 @@ end
 local bindings = {}
 function M.handle_key(key)
 	if not M.active() or not bindings[key] then return end
-	if key ~= 'g?' and pending_edits() then return true end
+	if key ~= 'g?' and key ~= 'p' and pending_edits() then return true end
 	if key ~= 'g?' and key ~= 'q' and not can_refresh(vis.win.file) then return true end
 	bindings[key]()
 	return true
@@ -202,9 +229,20 @@ end
 
 local function map(key, action)
 	bindings[key] = action
-	vis:map(vis.modes.NORMAL, key, function() return M.handle_key(key) end)
 end
 
+function M.attach(win)
+	for key in pairs(bindings) do
+		win:map(vis.modes.NORMAL, key, function() return M.handle_key(key) end)
+	end
+end
+
+map('p', function() preview.toggle(session()) end)
+map('gr', function()
+	local s = session()
+	cursor_memory[s.dir] = get_line()
+	refresh(s)
+end)
 map('<Enter>', enter)
 map('-', up)
 map('q', function() close_browser(false) end)
@@ -230,7 +268,7 @@ map('gd', function()
 end)
 map('dd', function() vis:command('fmd!') end)
 map('g?', function()
-	vis:info('fm: <Space>e=toggle  <CR>=open  -=up  q=quit  gh=hidden  gs=sort  o/ga=new (dir: / suffix)  dd=trash  gd=del help  :w=rename  g?=help')
+	vis:info('fm: <Space>e=toggle  <CR>=open  -=up  q=quit  gh=hidden  gs=sort  gr=refresh  p=preview  o/ga=new (dir: / suffix)  dd=trash  gd=del help  :w=rename  g?=help')
 end)
 
 function M.toggle()
@@ -336,6 +374,15 @@ end)
 vis.events.subscribe(vis.events.QUIT, function()
 	for path in pairs(sessions) do os.remove(path) end
 end)
+
+vis.events.subscribe(vis.events.WIN_HIGHLIGHT, function(win)
+	local s = session(win)
+	if not s then return end
+	style.highlight(win, s.metadata)
+	return true
+end, 1)
+
+function M.is_preview(win) return preview.is_window(win or vis.win) end
 
 function M.get_status(win)
 	local s = session(win)
