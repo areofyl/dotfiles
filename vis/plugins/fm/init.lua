@@ -371,6 +371,11 @@ vis.events.subscribe(vis.events.FILE_SAVE_POST, function(file)
 	if session() == s and vis.win.file == file then refresh(s) end
 end)
 
+vis.events.subscribe(vis.events.START, function()
+	local directory = os.getenv('VIS_FM_DIRECTORY')
+	if directory and directory ~= '' then M.open(directory) end
+end)
+
 vis.events.subscribe(vis.events.QUIT, function()
 	for path in pairs(sessions) do os.remove(path) end
 end)

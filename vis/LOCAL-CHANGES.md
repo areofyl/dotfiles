@@ -72,6 +72,10 @@ Kitty window is needed; actual GUI clipboard interaction is not exercised.
 ## File browser styling and previews
 
 Open the browser with `Space e`; the right-hand preview opens automatically.
+`vis .` and `vis /path/to/directory` also open fm with previews. The launcher
+at `~/.local/bin/vis` links to `vis/bin/vis` and hands a single directory argument
+to the Lua startup hook through `VIS_FM_DIRECTORY`; all other arguments pass
+unchanged to `/usr/bin/vis`. `vis -- /path/to/directory` is supported too.
 Press `p` to toggle it off or on. Turning it off stays in effect while navigating
 that browser; opening a new browser starts with previews enabled again.
 Move through the listing normally: the preview follows the selected entry while

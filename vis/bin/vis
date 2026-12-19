@@ -1,0 +1,11 @@
+#!/bin/sh
+# vis rejects directory arguments before Lua's START event can handle them.
+unset VIS_FM_DIRECTORY
+if [ "$#" -eq 1 ] && [ -d "$1" ]; then
+	export VIS_FM_DIRECTORY="$1"
+	exec /usr/bin/vis
+elif [ "$#" -eq 2 ] && [ "$1" = '--' ] && [ -d "$2" ]; then
+	export VIS_FM_DIRECTORY="$2"
+	exec /usr/bin/vis
+fi
+exec /usr/bin/vis "$@"

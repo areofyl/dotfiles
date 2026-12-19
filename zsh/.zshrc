@@ -36,3 +36,30 @@ alias irssi='irssi --home=$HOME/.config/irssi'
 alias emerge-server='sudo env FEATURES=distcc DISTCC_HOSTS=100.70.176.48/8,lzo DISTCC_FALLBACK=1 MAKEOPTS=-j8 emerge'
 alias emerge-hybrid='sudo env FEATURES=distcc DISTCC_FALLBACK=1 MAKEOPTS=-j15 emerge'
 alias emerge-local='sudo env FEATURES=-distcc MAKEOPTS=-j7 emerge'
+
+export KSRC=/usr/src/fairydust/src
+export KBUILD=/usr/src/fairydust/build
+
+alias ksrc='cd "$KSRC"'
+alias kconfig='make -C "$KSRC" O="$KBUILD" menuconfig'
+alias kversion='make -s -C "$KSRC" O="$KBUILD" kernelrelease'
+
+kbuild() {
+    DISTCC_HOSTS="100.70.176.48/8,lzo --localslots_cpp=4" \
+    DISTCC_FALLBACK=0 \
+    make -C "$KSRC" O="$KBUILD" \
+        CC="distcc aarch64-unknown-linux-gnu-gcc" \
+        HOSTCC=gcc \
+        -j10 Image modules dtbs
+}
+
+export DISTCC_FALLBACK=0
+
+# Flick USB provisioning. Linux networking remains available via /usr/bin/bridge.
+bridge() {
+  case "$1" in
+    --status|--help|-h) "$HOME/.local/bin/flick-board" "$@" ;;
+    link|fdb|mdb|mst|vlan|vni|monitor|help|-*) /usr/bin/bridge "$@" ;;
+    *) "$HOME/.local/bin/flick-board" "$@" ;;
+  esac
+}

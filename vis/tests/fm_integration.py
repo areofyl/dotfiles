@@ -18,17 +18,17 @@ CONFIG = Path(__file__).resolve().parents[1]
 
 
 class Editor:
-    def __init__(self, config, result, kitty=False):
+    def __init__(self, config, result, kitty=False, argv=None, cwd=None):
         self.result = result
         self.master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 100, 1000, 600))
         env = dict(os.environ, VIS_PATH=str(config), TERM='xterm-kitty' if kitty else 'xterm-256color')
-        for key in ['KITTY_WINDOW_ID', 'TMUX', 'STY']:
+        for key in ['KITTY_WINDOW_ID', 'TMUX', 'STY', 'VIS_FM_DIRECTORY']:
             env.pop(key, None)
         if kitty:
             env['KITTY_WINDOW_ID'] = '999999'
             env['COLORTERM'] = 'truecolor'
-        self.proc = subprocess.Popen(['vis'], stdin=slave, stdout=slave, stderr=slave, env=env)
+        self.proc = subprocess.Popen(argv or ['vis'], cwd=cwd, stdin=slave, stdout=slave, stderr=slave, env=env)
         os.close(slave)
         self.output = b''
         self.read(.4)
@@ -227,3 +227,33 @@ end)
         print('PASS: real Kitty image encoding, vis placeholder rendering and image cleanup')
     finally:
         editor.close()
+
+    # Exercise the launcher itself, without the test's automatic fm.open hook.
+    rc = config / 'visrc.lua'
+    rc.write_text(rc.read_text().replace(
+        'vis.events.subscribe(vis.events.START, function() fm.open(' + json.dumps(str(files)) + ') end)', ''))
+    unusual = root / "directory with spaces ' and $ signs"
+    unusual.mkdir()
+    unusual.joinpath('marker.txt').write_text('marker\n')
+    launcher = str(CONFIG / 'bin/vis')
+    for args, cwd, expected in [
+        (['.'], files, 'a.lua'),
+        ([str(files)], root, 'a.lua'),
+        (['--', str(unusual)], root, 'marker.txt'),
+    ]:
+        editor = Editor(config, result, argv=[launcher, *args], cwd=cwd)
+        try:
+            editor.wait(lambda d: d['focused_browser'] and bool(pane(d)) and
+                        any(w['browser'] and expected in w['text'] for w in d['windows']))
+            editor.send('p')
+            editor.wait(lambda d: len(d['windows']) == 1 and d['focused_browser'])
+        finally:
+            editor.close()
+    for args, expected in [([str(files / 'b.txt')], 'SECOND FILE\n'), ([], '')]:
+        editor = Editor(config, result, argv=[launcher, *args], cwd=root)
+        try:
+            editor.wait(lambda d: len(d['windows']) == 1 and not d['focused_browser'] and
+                        d['windows'][0]['text'] == expected)
+        finally:
+            editor.close()
+    print('PASS: launcher directory arguments, spaces/quotes, preview toggle, ordinary file and empty startup')
