@@ -58,7 +58,7 @@ export DISTCC_FALLBACK=0
 # Flick USB provisioning. Linux networking remains available via /usr/bin/bridge.
 bridge() {
   case "$1" in
-    --status|--help|-h) "$HOME/.local/bin/flick-board" "$@" ;;
+    --status|--no-backup|--help|-h) "$HOME/.local/bin/flick-board" "$@" ;;
     link|fdb|mdb|mst|vlan|vni|monitor|help|-*) /usr/bin/bridge "$@" ;;
     *) "$HOME/.local/bin/flick-board" "$@" ;;
   esac
