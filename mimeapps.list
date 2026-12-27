@@ -75,3 +75,4 @@ text/yaml=vis.desktop
 inode/directory=lf.desktop
 x-scheme-handler/about=ungoogled-chromium.desktop
 x-scheme-handler/unknown=ungoogled-chromium.desktop
+x-scheme-handler/claude-cli=claude-code-url-handler.desktop
