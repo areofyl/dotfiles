@@ -30,30 +30,8 @@ alias airpods='bluetoothctl connect F0:04:E1:D6:E5:01'
 alias restart-bluetooth='sudo modprobe -r hci_bcm4377 && sudo modprobe hci_bcm4377'
 alias sudo='sudo -S'
 alias print='lp -d Brother_MFC-L3780CDW -o sides=two-sided-long-edge'
-alias :q='exit'
 alias ka='killall'
 alias irssi='irssi --home=$HOME/.config/irssi'
-alias emerge-server='sudo env FEATURES=distcc DISTCC_HOSTS=100.70.176.48/8,lzo DISTCC_FALLBACK=1 MAKEOPTS=-j8 emerge'
-alias emerge-hybrid='sudo env FEATURES=distcc DISTCC_FALLBACK=1 MAKEOPTS=-j15 emerge'
-alias emerge-local='sudo env FEATURES=-distcc MAKEOPTS=-j7 emerge'
-
-export KSRC=/usr/src/fairydust/src
-export KBUILD=/usr/src/fairydust/build
-
-alias ksrc='cd "$KSRC"'
-alias kconfig='make -C "$KSRC" O="$KBUILD" menuconfig'
-alias kversion='make -s -C "$KSRC" O="$KBUILD" kernelrelease'
-
-kbuild() {
-    DISTCC_HOSTS="100.70.176.48/8,lzo --localslots_cpp=4" \
-    DISTCC_FALLBACK=0 \
-    make -C "$KSRC" O="$KBUILD" \
-        CC="distcc aarch64-unknown-linux-gnu-gcc" \
-        HOSTCC=gcc \
-        -j10 Image modules dtbs
-}
-
-export DISTCC_FALLBACK=0
 
 # Flick USB provisioning. Linux networking remains available via /usr/bin/bridge.
 bridge() {
