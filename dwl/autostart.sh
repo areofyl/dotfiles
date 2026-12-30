@@ -1,5 +1,7 @@
 #!/bin/sh
 
+export ZDOTDIR="$HOME/.config/zsh"
+
 # cursor theme
 export XCURSOR_THEME=macOS-Tahoe
 export XCURSOR_SIZE=24

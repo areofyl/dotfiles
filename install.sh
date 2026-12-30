@@ -32,7 +32,9 @@ done
 
 link "$repo_dir/gtk/gtk-3.0" "$HOME/.config/gtk-3.0"
 link "$repo_dir/gtk/gtk-4.0" "$HOME/.config/gtk-4.0"
-link "$repo_dir/zsh/.zshrc" "$HOME/.zshrc"
+link "$repo_dir/zsh/home-paths.conf" "$HOME/.config/environment.d/60-home-paths.conf"
+link "$repo_dir/zsh/.zshenv" "$HOME/.config/zsh/.zshenv"
+link "$repo_dir/zsh/.zshrc" "$HOME/.config/zsh/.zshrc"
 link "$repo_dir/mimeapps.list" "$HOME/.config/mimeapps.list"
 link "$repo_dir/applications/vis.desktop" "$HOME/.local/share/applications/vis.desktop"
 link "$repo_dir/dbus-1/services/org.freedesktop.Notifications.service" \
