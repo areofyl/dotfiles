@@ -32,6 +32,7 @@ alias sudo='sudo -S'
 alias print='lp -d Brother_MFC-L3780CDW -o sides=two-sided-long-edge'
 alias ka='killall'
 alias irssi='irssi --home=$HOME/.config/irssi'
+alias e='emacs'
 
 # Flick USB provisioning. Linux networking remains available via /usr/bin/bridge.
 bridge() {
